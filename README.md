@@ -11,13 +11,23 @@ curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian12-i
 bash debian12-init.sh
 ```
 
-Before changing the system, the script prompts for the Trojan domain and the
-FRP server IPv4 address, authentication token, and local server prefix. It then
-configures public DNS and completes base utilities, Node.js, time zone/date
-settings, XFCE, TigerVNC, and Chrome. After verifying VNC is listening on
+Before changing the system, the script asks whether to install 1Panel and
+prompts for the Trojan domain, FRP server IPv4 address, authentication token,
+and local server prefix. It then configures public DNS and completes base
+utilities, Node.js, time zone/date settings, XFCE, TigerVNC, and Chrome.
+After verifying VNC is listening on
 `127.0.0.1:5901`, it configures Trojan and frpc, then installs the
-1Panel/Docker/OpenResty stack as the final stage. If a later stage fails, the
+selected 1Panel stack as the final stage. If a later stage fails, the
 configured desktop and VNC service remain available.
+
+Answer `n` to skip 1Panel, Docker, Compose, and OpenResty together. Press Enter
+to accept the default installation. Set `INSTALL_1PANEL=0` or
+`INSTALL_1PANEL=1` to supply the choice without a prompt. Without a terminal
+or an explicit choice, the script defaults to installing 1Panel.
+
+```bash
+INSTALL_1PANEL=0 bash debian12-init.sh
+```
 
 The server prefix sets the persistent hostname to `<prefix>-server`. For
 example, `us3` sets the hostname to `us3-server` and the FRP proxy prefix to
@@ -82,9 +92,9 @@ user when installation completes. It saves the generated panel password in
 `/root/.config/debian12-init/credentials` with mode `0600` for a rerun. The
 default 1Panel port is `8080` and its account is `admin`; set `PANEL_PORT` to
 choose another port. The default desktop user is `desktop`; set `DESKTOP_USER`
-to change it. Docker and OpenResty are installed by default. Set
-`INSTALL_DOCKER=0` to skip both, or `INSTALL_OPENRESTY=0` to keep Docker without
-OpenResty. On a rerun of a matching 1Panel installation, the script also
+to change it. When installing 1Panel, Docker and OpenResty are installed by
+default. Set `INSTALL_DOCKER=0` to skip both, or `INSTALL_OPENRESTY=0` to keep
+Docker without OpenResty. On a rerun of a matching 1Panel installation, the script also
 installs Docker and OpenResty if they are missing. New 1Panel installations live in
 `/serverdata/1panel`. OpenResty appears under 1Panel's installed apps, with
 HTTP on `80` and HTTPS on `18443`. The script places

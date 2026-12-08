@@ -15,8 +15,7 @@ NODE_SHA256=fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6
 NODE_STAGE_DIR=
 OPENRESTY_HTTPS_PORT=18443
 STREAM_CONFIG_DIR=$PANEL_DATA_DIR/www/stream.d
-INSTALL_DOCKER=${INSTALL_DOCKER:-1}
-INSTALL_OPENRESTY=${INSTALL_OPENRESTY:-$INSTALL_DOCKER}
+INSTALL_1PANEL=${INSTALL_1PANEL:-}
 INSTALL_TROJAN=${INSTALL_TROJAN:-1}
 TROJAN_PORT=${TROJAN_PORT:-8443}
 TROJAN_DOMAIN=
@@ -46,6 +45,45 @@ cleanup() {
     if [[ -n $NODE_STAGE_DIR && -d $NODE_STAGE_DIR ]]; then rm -rf -- "$NODE_STAGE_DIR"; fi
 }
 trap cleanup EXIT
+
+select_1panel_installation() {
+    local input_fd= answer
+    if [[ -z $INSTALL_1PANEL ]]; then
+        if [[ -t 0 ]]; then
+            input_fd=0
+        elif ! { exec {input_fd}</dev/tty; } 2>/dev/null; then
+            input_fd=
+        fi
+        INSTALL_1PANEL=1
+        if [[ -n $input_fd ]]; then
+            while true; do
+                read -r -u "$input_fd" -p '是否安装 1Panel（默认同时安装 Docker 和 OpenResty）？[Y/n] ' answer ||
+                    die '1Panel selection cancelled; installation has not started.'
+                case ${answer,,} in
+                    ''|y|yes) break ;;
+                    n|no) INSTALL_1PANEL=0; break ;;
+                    *) printf '请输入 y 或 n。\n' >&2 ;;
+                esac
+            done
+            if [[ $input_fd != 0 ]]; then exec {input_fd}<&-; fi
+        fi
+    fi
+    case $INSTALL_1PANEL in
+        0)
+            INSTALL_DOCKER=0
+            INSTALL_OPENRESTY=0
+            ;;
+        1)
+            INSTALL_DOCKER=${INSTALL_DOCKER:-1}
+            INSTALL_OPENRESTY=${INSTALL_OPENRESTY:-$INSTALL_DOCKER}
+            [[ $INSTALL_DOCKER == 0 || $INSTALL_DOCKER == 1 ]] || die 'INSTALL_DOCKER must be 0 or 1.'
+            [[ $INSTALL_OPENRESTY == 0 || $INSTALL_OPENRESTY == 1 ]] || die 'INSTALL_OPENRESTY must be 0 or 1.'
+            [[ $INSTALL_OPENRESTY == 0 || $INSTALL_DOCKER == 1 ]] ||
+                die 'OpenResty requires Docker (set INSTALL_DOCKER=1).'
+            ;;
+        *) die 'INSTALL_1PANEL must be 0 or 1.' ;;
+    esac
+}
 
 activate_public_dns() {
     systemctl enable --now systemd-resolved.service
@@ -683,23 +721,27 @@ EOF
 [[ $(. /etc/os-release; printf '%s' "$ID:$VERSION_ID") == debian:12 ]] || die 'Debian 12 is required.'
 [[ $(uname -m) == x86_64 ]] || die 'This script currently supports x86_64 only (Chrome amd64 package).'
 [[ $DESKTOP_USER =~ ^[a-z_][a-z0-9_-]{0,30}$ && $DESKTOP_USER != root ]] || die 'Invalid DESKTOP_USER.'
-[[ $PANEL_PORT =~ ^[0-9]{2,5}$ ]] && (( PANEL_PORT >= 1024 && PANEL_PORT <= 65535 )) || die 'Invalid PANEL_PORT.'
-[[ $PANEL_PORT -ne $VNC_PORT ]] || die 'PANEL_PORT conflicts with VNC.'
-[[ $PANEL_PORT -ne $SSH_PORT ]] || die 'PANEL_PORT conflicts with SSH.'
-[[ $INSTALL_DOCKER == 0 || $INSTALL_DOCKER == 1 ]] || die 'INSTALL_DOCKER must be 0 or 1.'
-[[ $INSTALL_OPENRESTY == 0 || $INSTALL_OPENRESTY == 1 ]] || die 'INSTALL_OPENRESTY must be 0 or 1.'
-[[ $INSTALL_OPENRESTY == 0 || $INSTALL_DOCKER == 1 ]] || die 'OpenResty requires Docker (set INSTALL_DOCKER=1).'
 [[ $VNC_GEOMETRY =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || die 'Invalid VNC_GEOMETRY (expected WIDTHxHEIGHT).'
 [[ $INSTALL_TROJAN == 0 || $INSTALL_TROJAN == 1 ]] || die 'INSTALL_TROJAN must be 0 or 1.'
 [[ $INSTALL_FRPC == 0 || $INSTALL_FRPC == 1 ]] || die 'INSTALL_FRPC must be 0 or 1.'
-if [[ $INSTALL_TROJAN == 1 ]]; then
-    [[ $TROJAN_PORT =~ ^[1-9][0-9]{3,4}$ ]] && (( TROJAN_PORT >= 1024 && TROJAN_PORT <= 65535 )) || die 'Invalid TROJAN_PORT.'
-    [[ $TROJAN_PORT -ne $PANEL_PORT && $TROJAN_PORT -ne $VNC_PORT &&
-       $TROJAN_PORT -ne $OPENRESTY_HTTPS_PORT && $TROJAN_PORT -ne $SSH_PORT ]] || die 'TROJAN_PORT conflicts with another configured service.'
-fi
 
 # Ask before DNS changes, apt, or any other system mutation. /dev/tty also
 # supports curl | bash when run from an interactive SSH terminal.
+select_1panel_installation
+
+if [[ $INSTALL_1PANEL == 1 ]]; then
+    [[ $PANEL_PORT =~ ^[0-9]{2,5}$ ]] && (( PANEL_PORT >= 1024 && PANEL_PORT <= 65535 )) || die 'Invalid PANEL_PORT.'
+    [[ $PANEL_PORT -ne $VNC_PORT ]] || die 'PANEL_PORT conflicts with VNC.'
+    [[ $PANEL_PORT -ne $SSH_PORT ]] || die 'PANEL_PORT conflicts with SSH.'
+fi
+if [[ $INSTALL_TROJAN == 1 ]]; then
+    [[ $TROJAN_PORT =~ ^[1-9][0-9]{3,4}$ ]] && (( TROJAN_PORT >= 1024 && TROJAN_PORT <= 65535 )) || die 'Invalid TROJAN_PORT.'
+    [[ $TROJAN_PORT -ne $VNC_PORT && $TROJAN_PORT -ne $SSH_PORT ]] ||
+        die 'TROJAN_PORT conflicts with VNC or SSH.'
+    [[ $INSTALL_1PANEL == 0 || $TROJAN_PORT -ne $PANEL_PORT ]] || die 'TROJAN_PORT conflicts with 1Panel.'
+    [[ $INSTALL_OPENRESTY == 0 || $TROJAN_PORT -ne $OPENRESTY_HTTPS_PORT ]] || die 'TROJAN_PORT conflicts with OpenResty.'
+fi
+
 prompt_trojan_domain
 prompt_frpc_settings
 prompt_server_prefix
@@ -742,7 +784,10 @@ if [[ -f /etc/apt/sources.list.d/google-chrome.list ]]; then
 fi
 log 'Installing base utilities'
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl gnupg openssl openssh-server expect tzdata procps tmux htop vim python3 python3-cryptography xz-utils systemd-resolved
+base_packages=(ca-certificates curl gnupg openssl openssh-server tzdata procps tmux htop vim python3 xz-utils systemd-resolved)
+if [[ $INSTALL_1PANEL == 1 ]]; then base_packages+=(expect); fi
+if [[ $INSTALL_OPENRESTY == 1 ]]; then base_packages+=(python3-cryptography); fi
+apt-get install -y --no-install-recommends "${base_packages[@]}"
 if [[ $DNS_BOOTSTRAPPED == 1 ]]; then
     activate_public_dns
     timeout 15 getent ahostsv4 deb.debian.org >/dev/null || die 'systemd-resolved cannot resolve deb.debian.org after installation.'
@@ -825,14 +870,16 @@ if (( $(awk '/MemTotal:/ {print $2}' /proc/meminfo) < 2097152 )) &&
     grep -qE '^/swapfile[[:space:]]' /etc/fstab || printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
 fi
 
-if [[ -e $CREDENTIALS_FILE ]]; then
-    # This root-only file lets a rerun show the same credentials.
-    [[ $(stat -c %a "$CREDENTIALS_FILE") == 600 ]] || die "$CREDENTIALS_FILE must have mode 600."
-    # shellcheck source=/dev/null
-    source "$CREDENTIALS_FILE"
-else
-    PANEL_USER=admin
-    PANEL_PASSWORD=$(openssl rand -hex 12)
+if [[ $INSTALL_1PANEL == 1 ]]; then
+    if [[ -e $CREDENTIALS_FILE ]]; then
+        # This root-only file lets a rerun show the same credentials.
+        [[ $(stat -c %a "$CREDENTIALS_FILE") == 600 ]] || die "$CREDENTIALS_FILE must have mode 600."
+        # shellcheck source=/dev/null
+        source "$CREDENTIALS_FILE"
+    else
+        PANEL_USER=admin
+        PANEL_PASSWORD=$(openssl rand -hex 12)
+    fi
 fi
 
 log 'Installing the minimal English XFCE session and TigerVNC (with Chinese fonts)'
@@ -1085,32 +1132,33 @@ install_trojan
 install_frpc
 
 # Install the panel stack last so desktop access is ready before this stage.
-if ! command -v 1pctl >/dev/null 2>&1; then
-    if [[ -d $PANEL_DATA_DIR ]] && [[ -n $(find "$PANEL_DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-        die "$PANEL_DATA_DIR is not empty; the upstream installer would erase its contents."
-    fi
-    log "Installing 1Panel $PANEL_VERSION"
-    [[ -n $WORK_DIR ]] || WORK_DIR=$(mktemp -d /tmp/debian12-init.XXXXXXXX)
-    PACKAGE="1panel-${PANEL_VERSION}-linux-amd64.tar.gz"
-    BASE_URL="https://resource.fit2cloud.com/1panel/package/stable/${PANEL_VERSION}/release"
-    curl -fsSL --retry 3 -o "$WORK_DIR/checksums.txt" "$BASE_URL/checksums.txt"
-    curl -fsSL --retry 3 -o "$WORK_DIR/$PACKAGE" "$BASE_URL/$PACKAGE"
-    (cd "$WORK_DIR" && grep -F "  $PACKAGE" checksums.txt | sha256sum -c -) || die '1Panel SHA-256 verification failed.'
-    tar -xzf "$WORK_DIR/$PACKAGE" -C "$WORK_DIR"
-    PANEL_DIR="$WORK_DIR/1panel-${PANEL_VERSION}-linux-amd64"
-    [[ -f $PANEL_DIR/install.sh ]] || die '1Panel installer missing from archive.'
-    printf 'en\n' > "$PANEL_DIR/.selected_language"
-    if [[ $INSTALL_DOCKER == 0 ]]; then
-        # Upstream calls these unconditionally. The panel UI itself runs without
-        # Docker; app-store container features can be enabled later if wanted.
-        [[ $(grep -Ec '^    Install_(Docker|Compose)$' "$PANEL_DIR/install.sh") == 2 ]] || die 'Unexpected 1Panel installer layout.'
-        sed -i -e '/^    Install_Docker$/d' -e '/^    Install_Compose$/d' "$PANEL_DIR/install.sh"
-        log 'Skipping 1Panel Docker and Compose installation'
-    fi
+if [[ $INSTALL_1PANEL == 1 ]]; then
+    if ! command -v 1pctl >/dev/null 2>&1; then
+        if [[ -d $PANEL_DATA_DIR ]] && [[ -n $(find "$PANEL_DATA_DIR" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
+            die "$PANEL_DATA_DIR is not empty; the upstream installer would erase its contents."
+        fi
+        log "Installing 1Panel $PANEL_VERSION"
+        [[ -n $WORK_DIR ]] || WORK_DIR=$(mktemp -d /tmp/debian12-init.XXXXXXXX)
+        PACKAGE="1panel-${PANEL_VERSION}-linux-amd64.tar.gz"
+        BASE_URL="https://resource.fit2cloud.com/1panel/package/stable/${PANEL_VERSION}/release"
+        curl -fsSL --retry 3 -o "$WORK_DIR/checksums.txt" "$BASE_URL/checksums.txt"
+        curl -fsSL --retry 3 -o "$WORK_DIR/$PACKAGE" "$BASE_URL/$PACKAGE"
+        (cd "$WORK_DIR" && grep -F "  $PACKAGE" checksums.txt | sha256sum -c -) || die '1Panel SHA-256 verification failed.'
+        tar -xzf "$WORK_DIR/$PACKAGE" -C "$WORK_DIR"
+        PANEL_DIR="$WORK_DIR/1panel-${PANEL_VERSION}-linux-amd64"
+        [[ -f $PANEL_DIR/install.sh ]] || die '1Panel installer missing from archive.'
+        printf 'en\n' > "$PANEL_DIR/.selected_language"
+        if [[ $INSTALL_DOCKER == 0 ]]; then
+            # Upstream calls these unconditionally. The panel UI itself runs without
+            # Docker; app-store container features can be enabled later if wanted.
+            [[ $(grep -Ec '^    Install_(Docker|Compose)$' "$PANEL_DIR/install.sh") == 2 ]] || die 'Unexpected 1Panel installer layout.'
+            sed -i -e '/^    Install_Docker$/d' -e '/^    Install_Compose$/d' "$PANEL_DIR/install.sh"
+            log 'Skipping 1Panel Docker and Compose installation'
+        fi
 
-    # Expect supplies answers to the upstream installer, which reads its password
-    # from /dev/tty. The password is generated locally and never passed as an arg.
-    cat > "$WORK_DIR/install-1panel.exp" <<'EXPECT'
+        # Expect supplies answers to the upstream installer, which reads its password
+        # from /dev/tty. The password is generated locally and never passed as an arg.
+        cat > "$WORK_DIR/install-1panel.exp" <<'EXPECT'
 set timeout 1800
 log_user 1
 spawn bash ./install.sh
@@ -1128,22 +1176,23 @@ expect {
 set result [wait]
 exit [lindex $result 3]
 EXPECT
-    (cd "$PANEL_DIR" && export PANEL_BASE_DIR PANEL_PORT PANEL_USER PANEL_PASSWORD && expect "$WORK_DIR/install-1panel.exp")
-else
-    log '1Panel already installed; keeping its current settings'
-    [[ -e $CREDENTIALS_FILE ]] || die 'Existing 1Panel credentials are unknown; cannot print its password.'
-    CURRENT_PANEL_BASE=$(sed -n 's/^BASE_DIR=//p' "$(command -v 1pctl)" | head -n 1)
-    [[ $CURRENT_PANEL_BASE == "$PANEL_BASE_DIR" ]] || die "Existing 1Panel base is $CURRENT_PANEL_BASE; expected $PANEL_BASE_DIR. Migrate it before rerunning."
+        (cd "$PANEL_DIR" && export PANEL_BASE_DIR PANEL_PORT PANEL_USER PANEL_PASSWORD && expect "$WORK_DIR/install-1panel.exp")
+    else
+        log '1Panel already installed; keeping its current settings'
+        [[ -e $CREDENTIALS_FILE ]] || die 'Existing 1Panel credentials are unknown; cannot print its password.'
+        CURRENT_PANEL_BASE=$(sed -n 's/^BASE_DIR=//p' "$(command -v 1pctl)" | head -n 1)
+        [[ $CURRENT_PANEL_BASE == "$PANEL_BASE_DIR" ]] || die "Existing 1Panel base is $CURRENT_PANEL_BASE; expected $PANEL_BASE_DIR. Migrate it before rerunning."
+    fi
+    systemctl enable --now 1panel.service
+    systemctl is-active --quiet 1panel.service || die '1Panel service is not active.'
+    systemctl is-enabled --quiet 1panel.service || die '1Panel service is not enabled at boot.'
+    # Save them as soon as the panel succeeds so an interrupted install can resume.
+    # Rewriting also removes any VNC password saved by an older script revision.
+    install -d -m 700 /root/.config/debian12-init
+    printf 'PANEL_PORT=%q\nPANEL_USER=%q\nPANEL_PASSWORD=%q\nDESKTOP_USER=%q\n' \
+        "$PANEL_PORT" "$PANEL_USER" "$PANEL_PASSWORD" "$DESKTOP_USER" > "$CREDENTIALS_FILE"
+    chmod 600 "$CREDENTIALS_FILE"
 fi
-systemctl enable --now 1panel.service
-systemctl is-active --quiet 1panel.service || die '1Panel service is not active.'
-systemctl is-enabled --quiet 1panel.service || die '1Panel service is not enabled at boot.'
-# Save them as soon as the panel succeeds so an interrupted install can resume.
-# Rewriting also removes any VNC password saved by an older script revision.
-install -d -m 700 /root/.config/debian12-init
-printf 'PANEL_PORT=%q\nPANEL_USER=%q\nPANEL_PASSWORD=%q\nDESKTOP_USER=%q\n' \
-    "$PANEL_PORT" "$PANEL_USER" "$PANEL_PASSWORD" "$DESKTOP_USER" > "$CREDENTIALS_FILE"
-chmod 600 "$CREDENTIALS_FILE"
 
 if [[ $INSTALL_DOCKER == 1 ]]; then
     if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
@@ -1461,25 +1510,30 @@ PYTHON
     ss -ltn | grep -qE '0\.0\.0\.0:443[[:space:]]' || die 'OpenResty TLS stream is not listening on public IPv4 port 443.'
 fi
 
-PANEL_PUBLIC_IP=${PUBLIC_IP:-$(curl -4fsSL --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')}
+SERVER_PUBLIC_IP=${PUBLIC_IP:-$(curl -4fsSL --max-time 10 https://api.ipify.org || hostname -I | awk '{print $1}')}
 # A session established before SSH was reloaded can still report the old port.
 # Only an explicit external NAT port should override the configured port here.
 SSH_TUNNEL_PORT=${SSH_TUNNEL_PORT:-$SSH_PORT}
 [[ $SSH_TUNNEL_PORT =~ ^[0-9]{1,5}$ ]] || SSH_TUNNEL_PORT=$SSH_PORT
 printf '\n===== Setup complete =====\n'
 printf 'Server hostname: %s\n' "$SERVER_HOSTNAME"
-printf 'SSH port: %s\nSSH connection: ssh -p %s root@%s\n' "$SSH_PORT" "$SSH_TUNNEL_PORT" "$PANEL_PUBLIC_IP"
+printf 'SSH port: %s\nSSH connection: ssh -p %s root@%s\n' "$SSH_PORT" "$SSH_TUNNEL_PORT" "$SERVER_PUBLIC_IP"
 printf 'Public DNS: 1.1.1.1, 8.8.8.8 (systemd-resolved; more specific per-link DNS routes preserved)\n'
 printf 'Swap tendency: vm.swappiness=%s\n' "$(sysctl -n vm.swappiness)"
 printf 'System time zone: %s\n' "$(timedatectl show -p Timezone --value)"
 printf 'Date locale: %s\n' "$SELECTED_DATE_LOCALE"
 printf 'Desktop and Chrome UI language: English (en_US.UTF-8; Chinese fonts installed)\n'
 printf 'Node.js: %s (%s)\n' "$(node --version)" "$NODE_INSTALL_DIR"
-printf '1Panel directory: %s\n' "$PANEL_DATA_DIR"
-printf '1Panel URL: http://%s:%s/%s\n' "$PANEL_PUBLIC_IP" "$PANEL_PORT" "$PANEL_ENTRANCE"
-printf '1Panel tunnel: ssh -p %s -L %s:127.0.0.1:%s root@YOUR_SERVER\n' "$SSH_TUNNEL_PORT" "$PANEL_PORT" "$PANEL_PORT"
-printf '1Panel URL via tunnel: http://127.0.0.1:%s/%s\n' "$PANEL_PORT" "$PANEL_ENTRANCE"
-printf '1Panel account: %s\n1Panel password: %s\n' "$PANEL_USER" "$PANEL_PASSWORD"
+if [[ $INSTALL_1PANEL == 1 ]]; then
+    printf '1Panel directory: %s\n' "$PANEL_DATA_DIR"
+    printf '1Panel URL: http://%s:%s/%s\n' "$SERVER_PUBLIC_IP" "$PANEL_PORT" "$PANEL_ENTRANCE"
+    printf '1Panel tunnel: ssh -p %s -L %s:127.0.0.1:%s root@YOUR_SERVER\n' "$SSH_TUNNEL_PORT" "$PANEL_PORT" "$PANEL_PORT"
+    printf '1Panel URL via tunnel: http://127.0.0.1:%s/%s\n' "$PANEL_PORT" "$PANEL_ENTRANCE"
+    printf '1Panel account: %s\n1Panel password: %s\n' "$PANEL_USER" "$PANEL_PASSWORD"
+    printf 'Root-only 1Panel credentials copy: %s\n' "$CREDENTIALS_FILE"
+else
+    printf '1Panel, Docker and OpenResty installation: skipped\n'
+fi
 if [[ $INSTALL_OPENRESTY == 1 ]]; then
     printf 'OpenResty HTTPS: %s\nTLS stream config: %s\n' "$OPENRESTY_HTTPS_PORT" "$STREAM_CONFIG_DIR/tls-forward-443.conf"
 fi
@@ -1489,8 +1543,6 @@ printf 'VNC viewer: 127.0.0.1:5901\n'
 if ((${#CLOUD_AGENT_WARNINGS[@]})); then
     printf 'Cloud agents requiring manual disable: %s\n' "${CLOUD_AGENT_WARNINGS[*]}"
 fi
-printf 'Root-only credentials copy: %s\n' "$CREDENTIALS_FILE"
-
 if [[ $INSTALL_FRPC == 1 ]]; then
     printf '\nFRP client: frpc.service (enabled at boot)\nFRP server: %s:%s (QUIC UDP)\n' "$FRPC_SERVER_IP" "$FRPC_SERVER_PORT"
     printf 'FRP proxies: %s_vnc, %s_https, %s_api\n' "$SERVER_PREFIX" "$SERVER_PREFIX" "$SERVER_PREFIX"
