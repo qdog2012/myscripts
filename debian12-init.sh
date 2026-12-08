@@ -818,8 +818,17 @@ alias cp='cp -i'
 alias mv='mv -i'
 ALIASES
 fi
-if ! grep -Fqx 'set mouse=' /etc/vim/vimrc.local 2>/dev/null; then
-    printf '\n" debian12-init: disable mouse mode by default\nset mouse=\n' >> /etc/vim/vimrc.local
+# Vim can load defaults.vim after the system vimrc and turn the mouse back on.
+if ! grep -Fqx 'augroup Debian12InitMouse' /etc/vim/vimrc.local 2>/dev/null; then
+    cat >> /etc/vim/vimrc.local <<'VIM_MOUSE'
+
+" Disable mouse mode by default, including after defaults.vim runs.
+set mouse=
+augroup Debian12InitMouse
+  autocmd!
+  autocmd VimEnter * if empty($MYVIMRC) && empty($VIMINIT) && empty($EXINIT) | set mouse= | endif
+augroup END
+VIM_MOUSE
 fi
 chmod 644 /etc/vim/vimrc.local
 
