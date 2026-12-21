@@ -70,7 +70,7 @@ class SSHSetupTests(unittest.TestCase):
             self.assertEqual(file.stat().st_mode & 0o777, 0o640)
 
     def test_rerun_does_not_accumulate_port_lines_or_rewrite_unchanged_files(self):
-        self.main.write_text('# original config\nPort 22\n')
+        self.main.write_text('\n# original config\nPort 22\n')
         self.assertEqual(self.run_migration().returncode, 0)
         first = self.main.read_bytes()
         second_backup = self.root / 'second-backup'
@@ -78,6 +78,12 @@ class SSHSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.main.read_bytes(), first)
         self.assertEqual(json.loads((second_backup / 'manifest.json').read_text()), [])
+
+    def test_admin_edit_after_marker_preserves_login_policy(self):
+        self.main.write_text('# debian12-init SSH port\nPasswordAuthentication no\nPort 22\n')
+        result = self.run_migration()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('PasswordAuthentication no\n', self.main.read_text())
 
     def test_malformed_include_aborts_before_any_file_is_changed(self):
         original = 'Port 22\nInclude "unterminated\n'

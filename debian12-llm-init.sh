@@ -169,7 +169,8 @@ changes = {}
 for path, original in files.items():
     text = original
     if path == main and text.startswith(marker):
-        text = text[len(marker):].split('\n', 1)[1].lstrip('\n')
+        # Remove only our port line and separator. Debian's file can start with a blank line.
+        text = re.sub(r'^Port [0-9]+\n\n?', '', text[len(marker):], count=1)
     lines = []
     for line in text.splitlines(keepends=True):
         match = directive.match(line)

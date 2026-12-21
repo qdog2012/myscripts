@@ -1,6 +1,6 @@
 # Debian 12 server setup
 
-For Docker alone, use [the standalone installer](#debian-12-docker-installation).
+For a Docker host with basic server tools, use [the Docker installer](#debian-12-docker-installation).
 
 ## Debian 12 full setup
 
@@ -307,7 +307,9 @@ These optional installers provide a separate FRP setup with mutual TLS.
 ## Debian 12 Docker installation
 
 Run these commands as root on a Debian 12 (Bookworm) amd64 or arm64 server
-running systemd.
+running systemd. **Allow inbound TCP 2424** from your management network in
+the cloud security group and local firewall first. The installer switches
+SSH to port 2424 by default.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian12-docker-init.sh
@@ -317,7 +319,23 @@ bash debian12-docker-init.sh
 `debian12-docker-init.sh` installs Docker Engine, the Docker CLI, containerd,
 Buildx, and Compose from Docker's signed Debian repository. It starts Docker
 and containerd, enables both at boot, and checks the daemon and both plugins.
-It leaves SSH settings and the rest of the full setup alone.
+It also installs `tmux` and Vim, disables mouse mode by default in `vi` and
+`vim`, and adds `ll` as an alias for `ls $LS_OPTIONS -l` in new interactive
+Bash sessions. It creates `/serverdata` if needed and preserves existing data
+and permissions. Docker keeps its current storage location.
+
+Keep your current SSH session open until you have logged in from a second terminal.
+
+```bash
+ssh -p 2424 root@YOUR_SERVER
+```
+
+The installer backs up modified SSH files under
+`/root/.config/debian12-init/ssh-backup-*` and restores them if the local
+configuration or listener check fails. These checks cannot verify an external
+firewall. To defer the SSH change, run
+`CONFIGURE_SSH_PORT=0 bash debian12-docker-init.sh` and rerun without the
+variable once the port is open.
 
 Rerunning the installer can upgrade Docker packages. It checks for conflicts
 with distribution packages such as `docker.io`, `containerd`, and `runc` before
