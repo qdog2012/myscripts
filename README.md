@@ -361,8 +361,10 @@ daemon and both plugins.
 
 The scripts also install `tmux` and Vim, disable mouse mode by default in `vi`
 and `vim`, and add `ll` as an alias for `ls $LS_OPTIONS -l` in new interactive
-Bash sessions. They create `/serverdata` if needed and preserve existing data
-and permissions. Docker keeps its current storage location.
+Bash sessions. They create `/serverdata`, `/serverdata/mysql`, and
+`/serverdata/wwwroot` with mode `0755` if missing. Existing directories keep
+their contents, ownership, and permissions. Docker keeps its current storage
+location.
 
 The installer enables `/swapfile` immediately and at boot through `/etc/fstab`.
 Its usable capacity matches `MemTotal` in `/proc/meminfo`. The file uses one

@@ -188,20 +188,35 @@ docker() { echo "docker $*"; }
         self.assertNotIn('\nPort 22\n', self.ssh_config.read_text())
         self.assertIn('PasswordAuthentication no', self.ssh_config.read_text())
         data = self.root / 'serverdata'
-        self.assertTrue(data.is_dir())
-        data.chmod(0o750)
-        (data / 'existing').write_text('keep')
+        directories = (data, data / 'mysql', data / 'wwwroot')
+        for directory in directories:
+            self.assertTrue(directory.is_dir())
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o755)
+            directory.chmod(0o750)
+            (directory / 'existing').write_text('keep')
         previous_config = self.ssh_config.read_text()
         again = self.install()
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(self.ssh_config.read_text(), previous_config)
-        self.assertEqual(data.stat().st_mode & 0o777, 0o750)
-        self.assertEqual((data / 'existing').read_text(), 'keep')
+        for directory in directories:
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o750)
+            self.assertEqual((directory / 'existing').read_text(), 'keep')
         self.assertEqual(self.bashrc.read_text().count("alias ll='ls $LS_OPTIONS -l'"), 1)
         vimrc = (self.root / 'etc/vim/vimrc.local').read_text()
         self.assertEqual(vimrc.count(f'augroup Debian{self.version}InitMouse'), 1)
         self.assertIn('\nset mouse=\n', vimrc)
         self.assertIn('autocmd VimEnter', vimrc)
+
+    def test_missing_web_root_is_created_without_touching_existing_mysql(self):
+        data = self.root / 'serverdata'
+        mysql = data / 'mysql'
+        mysql.mkdir(parents=True, mode=0o700)
+        (mysql / 'existing').write_text('keep')
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((data / 'wwwroot').is_dir())
+        self.assertEqual(mysql.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((mysql / 'existing').read_text(), 'keep')
 
     def test_ssh_failure_restores_config(self):
         original = self.ssh_config.read_bytes()

@@ -289,8 +289,11 @@ apt-get install -y --no-remove --no-install-recommends \
 
 configure_swap
 
-# Keep the contents and permissions of an existing data directory.
-[[ -d /serverdata ]] || mkdir -m 0755 /serverdata
+# Preserve existing data, ownership, and permissions on reruns.
+for dir in /serverdata /serverdata/mysql /serverdata/wwwroot; do
+    [[ -d $dir ]] || mkdir -m 0755 -- "$dir"
+done
+
 if ! grep -Eq '^[[:space:]]*alias[[:space:]]+ll=' /etc/bash.bashrc; then
     cat >> /etc/bash.bashrc <<'ALIASES'
 
