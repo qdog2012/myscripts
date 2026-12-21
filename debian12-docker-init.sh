@@ -8,6 +8,27 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 SSH_PORT=2424
 CONFIGURE_SSH_PORT=${CONFIGURE_SSH_PORT:-1}
 
+disable_cloud_agents() {
+    log 'Disabling Alibaba Cloud Assistant, its watchdog, and cloud monitoring when installed'
+    CLOUD_AGENT_WARNINGS=()
+    local agent unit
+    # Stop the watchdog first so it cannot restart the main assistant service.
+    for agent in AssistDaemon aliyun cloudmonitor; do
+        unit="$agent.service"
+        if [[ $(systemctl show -p LoadState --value "$unit") == loaded ]]; then
+            if ! systemctl disable --now "$unit"; then
+                CLOUD_AGENT_WARNINGS+=("$unit")
+                log "WARNING: $unit refused to disable; check the provider's agent protection settings"
+            elif systemctl is-enabled --quiet "$unit" || systemctl is-active --quiet "$unit"; then
+                CLOUD_AGENT_WARNINGS+=("$unit")
+                log "WARNING: $unit is still enabled or active"
+            else
+                log "$unit disabled and stopped"
+            fi
+        fi
+    done
+}
+
 configure_swap() (
     local file=/swapfile fstab=/etc/fstab ram_kib bytes active_kib work
     ram_kib=$(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo)
@@ -321,6 +342,8 @@ else
     log 'Leaving SSH ports unchanged (CONFIGURE_SSH_PORT=0)'
 fi
 
+disable_cloud_agents
+
 if [[ -e $list_file ]]; then
     log "Using existing Docker apt source: $list_file"
 elif [[ -e $sources_file ]]; then
@@ -361,3 +384,6 @@ log 'Docker installation complete'
 docker --version
 docker compose version
 docker buildx version
+if ((${#CLOUD_AGENT_WARNINGS[@]})); then
+    printf 'Cloud agents requiring manual disable: %s\n' "${CLOUD_AGENT_WARNINGS[*]}"
+fi

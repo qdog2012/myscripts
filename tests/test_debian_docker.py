@@ -41,7 +41,8 @@ class DebianDockerTests:
 
     def install(self, system='debian', version=None, arch='amd64', conflict='',
                 configure_ssh=None, fail_reload=False, fail_swap=False,
-                timezone=None, primary_zone='Asia/Shanghai', backup_zone=''):
+                timezone=None, primary_zone='Asia/Shanghai', backup_zone='',
+                cloud_agents='missing'):
         if version is None:
             version = self.version
         (self.root / 'etc/os-release').write_text(f'ID={system}\nVERSION_ID={version}\n')
@@ -79,6 +80,15 @@ timedatectl() {
 systemctl() {
     echo "systemctl $*" >&2
     case "$*" in
+        'show -p LoadState --value '*.service)
+            if [[ $cloud_agents == missing ]]; then echo not-found; else echo loaded; fi ;;
+        'disable --now aliyun.service') [[ $cloud_agents != refused ]] ;;
+        'is-active --quiet cloudmonitor.service') [[ $cloud_agents == restarted ]] ;;
+        'is-active --quiet '*|'is-enabled --quiet '*)
+            case "${!#}" in
+                AssistDaemon.service|aliyun.service|cloudmonitor.service) return 1 ;;
+                *) return 0 ;;
+            esac ;;
         'show -p LoadState --value ssh.socket') echo not-found ;;
         'show -p MainPID --value ssh.service') echo 123 ;;
         'reload ssh.service') [[ $fail_reload == 0 ]] ;;
@@ -95,6 +105,7 @@ journalctl() { :; }
 docker() { echo "docker $*"; }
 """
         env = {'PATH': '/usr/sbin:/usr/bin:/bin', 'arch': arch, 'conflict': conflict,
+               'cloud_agents': cloud_agents,
                'primary_zone': primary_zone, 'backup_zone': backup_zone,
                'fail_reload': str(int(fail_reload)), 'fail_swap': str(int(fail_swap))}
         if timezone is not None:
@@ -114,6 +125,30 @@ docker() { echo "docker $*"; }
                 self.assertEqual(list(self.sources.iterdir()), [])
                 self.assertFalse((self.root / 'serverdata').exists())
                 self.assertFalse(self.swapfile.exists())
+
+    def test_only_installed_alibaba_agents_are_disabled_in_order(self):
+        absent = self.install()
+        self.assertEqual(absent.returncode, 0, absent.stderr)
+        self.assertNotIn('systemctl disable --now', absent.stderr)
+        result = self.install(cloud_agents='installed')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stopped = [line for line in result.stderr.splitlines()
+                   if line.startswith('systemctl disable ')]
+        self.assertEqual(stopped, [
+            'systemctl disable --now AssistDaemon.service',
+            'systemctl disable --now aliyun.service',
+            'systemctl disable --now cloudmonitor.service',
+        ])
+        self.assertNotIn('Cloud agents requiring manual disable', result.stdout)
+
+    def test_cloud_agent_failure_is_reported_without_aborting_docker_setup(self):
+        for state, unit in [('refused', 'aliyun.service'), ('restarted', 'cloudmonitor.service')]:
+            with self.subTest(state=state):
+                result = self.install(cloud_agents=state, configure_ssh='0')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Docker installation complete', result.stdout)
+                self.assertIn('systemctl disable --now cloudmonitor.service', result.stderr)
+                self.assertIn(f'Cloud agents requiring manual disable: {unit}', result.stdout)
 
     def test_swap_matches_ram_and_is_reused_after_restart(self):
         original = self.fstab.read_text()

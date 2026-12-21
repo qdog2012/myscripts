@@ -366,6 +366,13 @@ Bash sessions. They create `/serverdata`, `/serverdata/mysql`, and
 their contents, ownership, and permissions. Docker keeps its current storage
 location.
 
+Both Docker installers stop and disable the Alibaba Cloud Assistant watchdog
+(`AssistDaemon.service`), Cloud Assistant (`aliyun.service`), and CloudMonitor
+(`cloudmonitor.service`) in that order when installed. This turns off remote
+commands and monitoring provided by these agents. The scripts skip missing
+services, report any that remain active or enabled, and leave Aegis and
+`cloud-init` unchanged.
+
 The installer enables `/swapfile` immediately and at boot through `/etc/fstab`.
 Its usable capacity matches `MemTotal` in `/proc/meminfo`. The file uses one
 additional memory page for the swap header and has mode `0600`. Run `free -b`
