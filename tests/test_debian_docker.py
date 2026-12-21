@@ -6,11 +6,12 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'debian12-docker-init.sh'
+ROOT = Path(__file__).resolve().parents[1]
 
 
-class DebianDockerTests(unittest.TestCase):
+class DebianDockerTests:
     def setUp(self):
+        self.source = ROOT / f'debian{self.version}-docker-init.sh'
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -31,13 +32,18 @@ class DebianDockerTests(unittest.TestCase):
         self.swapfile = self.root / 'swapfile'
         self.fstab = self.root / 'etc/fstab'
         self.fstab.write_text('/dev/root / ext4 defaults 0 1\n')
-        self.script = SOURCE.read_text().replace('(( EUID == 0 ))', 'true')
+        self.timezone = self.root / 'timezone'
+        self.timezone.write_text('UTC\n')
+        self.script = self.source.read_text().replace('(( EUID == 0 ))', 'true')
         self.script = self.script.replace('/usr/sbin/sshd', 'fake_sshd')
         for prefix in ('/etc/', '/run/', '/root/', '/serverdata', '/swapfile', '/proc/'):
             self.script = self.script.replace(prefix, str(self.root) + prefix)
 
-    def install(self, system='debian', version='12', arch='amd64', conflict='',
-                configure_ssh=None, fail_reload=False, fail_swap=False):
+    def install(self, system='debian', version=None, arch='amd64', conflict='',
+                configure_ssh=None, fail_reload=False, fail_swap=False,
+                timezone=None, primary_zone='Asia/Shanghai', backup_zone=''):
+        if version is None:
+            version = self.version
         (self.root / 'etc/os-release').write_text(f'ID={system}\nVERSION_ID={version}\n')
         stubs = r"""
 dpkg() { echo "$arch"; }
@@ -56,8 +62,19 @@ swapoff() {
     awk -v file="$1" '$1 != file' proc/swaps > proc/new && mv proc/new proc/swaps
 }
 curl() {
+    case "${!#}" in
+        https://ipinfo.io/timezone) echo primary >> providers; echo "$primary_zone"; return ;;
+        https://ipapi.co/timezone/) echo backup >> providers; echo "$backup_zone"; return ;;
+    esac
     echo "curl $*"
     echo '-----BEGIN PGP PUBLIC KEY BLOCK-----' > "${!#}"
+}
+timedatectl() {
+    case "$1" in
+        show) cat timezone ;;
+        set-timezone) echo "$2" > timezone ;;
+        *) return 1 ;;
+    esac
 }
 systemctl() {
     echo "systemctl $*" >&2
@@ -78,14 +95,17 @@ journalctl() { :; }
 docker() { echo "docker $*"; }
 """
         env = {'PATH': '/usr/sbin:/usr/bin:/bin', 'arch': arch, 'conflict': conflict,
+               'primary_zone': primary_zone, 'backup_zone': backup_zone,
                'fail_reload': str(int(fail_reload)), 'fail_swap': str(int(fail_swap))}
+        if timezone is not None:
+            env['SERVER_TIMEZONE'] = timezone
         if configure_ssh is not None:
             env['CONFIGURE_SSH_PORT'] = configure_ssh
         return subprocess.run(['bash', '-c', stubs + self.script], cwd=self.root,
                               env=env, text=True, capture_output=True, timeout=10)
 
     def test_unsupported_system_or_conflict_stops_before_apt(self):
-        for params in (dict(system='ubuntu', version='22.04'), dict(version='13'),
+        for params in (dict(system='ubuntu', version='22.04'), dict(version=self.other_version),
                        dict(arch='i386'), dict(conflict='containerd'), dict(conflict='docker.io')):
             with self.subTest(params=params):
                 result = self.install(**params)
@@ -179,7 +199,7 @@ docker() { echo "docker $*"; }
         self.assertEqual((data / 'existing').read_text(), 'keep')
         self.assertEqual(self.bashrc.read_text().count("alias ll='ls $LS_OPTIONS -l'"), 1)
         vimrc = (self.root / 'etc/vim/vimrc.local').read_text()
-        self.assertEqual(vimrc.count('augroup Debian12InitMouse'), 1)
+        self.assertEqual(vimrc.count(f'augroup Debian{self.version}InitMouse'), 1)
         self.assertIn('\nset mouse=\n', vimrc)
         self.assertIn('autocmd VimEnter', vimrc)
 
@@ -200,9 +220,9 @@ docker() { echo "docker $*"; }
         self.assertEqual(self.bashrc.read_text(), "alias ll='ls -lA'\n")
 
     def test_standalone_installers_share_the_tested_ssh_migration(self):
-        full = SOURCE.with_name('debian12-llm-init.sh').read_text()
+        full = (ROOT / 'debian12-llm-init.sh').read_text()
         shared = full[full.index('rewrite_ssh_port() {'):full.index('ensure_chrome_key() {')]
-        self.assertIn(shared, SOURCE.read_text())
+        self.assertIn(shared.replace('debian12-', f'debian{self.version}-'), self.source.read_text())
 
     def test_fresh_install_and_rerun(self):
         first = self.install(arch='arm64')
@@ -213,7 +233,7 @@ docker() { echo "docker $*"; }
         self.assertIn('systemctl enable --now containerd.service docker.service', first.stdout)
         source = self.sources / 'docker.sources'
         content = source.read_text()
-        self.assertIn('URIs: https://download.docker.com/linux/debian\nSuites: bookworm\n', content)
+        self.assertIn(f'URIs: https://download.docker.com/linux/debian\nSuites: {self.suite}\n', content)
         self.assertIn('Architectures: arm64\n', content)
         self.assertIn(f'Signed-By: {self.root}/etc/apt/keyrings/docker.asc', content)
         source.write_text(content + '# preserved\n')
@@ -225,19 +245,52 @@ docker() { echo "docker $*"; }
     def test_existing_list_is_reused_but_duplicate_or_wrong_source_is_rejected(self):
         legacy = self.sources / 'docker.list'
         legacy.write_text('deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] '
-                          'https://download.docker.com/linux/debian bookworm stable\n')
+                          f'https://download.docker.com/linux/debian {self.suite} stable\n')
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
         source = self.sources / 'docker.sources'
         self.assertFalse(source.exists())
         source.write_text('URIs: https://download.docker.com/linux/debian\n'
-                          'Suites: trixie\nComponents: stable\n')
+                          f'Suites: {self.other_suite}\nComponents: stable\n')
         for duplicate in (True, False):
             if not duplicate:
                 legacy.unlink()
             result = self.install()
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('apt-get ', result.stdout)
+
+
+class Debian12DockerTests(DebianDockerTests, unittest.TestCase):
+    version, suite = '12', 'bookworm'
+    other_version, other_suite = '13', 'trixie'
+
+
+class Debian13DockerTests(DebianDockerTests, unittest.TestCase):
+    version, suite = '13', 'trixie'
+    other_version, other_suite = '12', 'bookworm'
+
+    def test_default_timezone_and_fallback(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.timezone.read_text().strip(), 'Asia/Shanghai')
+        self.assertEqual((self.root / 'providers').read_text().splitlines(), ['primary'])
+        result = self.install(primary_zone='../../etc/passwd', backup_zone='America/New_York')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.timezone.read_text().strip(), 'America/New_York')
+        result = self.install(primary_zone='<html>error</html>', backup_zone='')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Keeping America/New_York', result.stdout)
+        self.assertEqual(self.timezone.read_text().strip(), 'America/New_York')
+
+    def test_timezone_override_and_keep_skip_geolocation(self):
+        for zone in ('Europe/Berlin', 'keep'):
+            result = self.install(timezone=zone)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.timezone.read_text().strip(), 'Europe/Berlin')
+        invalid = self.install(timezone='Invalid/Zone')
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(self.timezone.read_text().strip(), 'Europe/Berlin')
+        self.assertFalse((self.root / 'providers').exists())
 
 
 if __name__ == '__main__':

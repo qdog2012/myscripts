@@ -1,6 +1,7 @@
-# Debian 12 server setup
+# Debian server setup
 
-For a Docker host with basic server tools, use [the Docker installer](#debian-12-docker-installation).
+For a Docker host with basic server tools, use the installer for
+[Debian 13](#debian-13-docker-installation) or [Debian 12](#debian-12-docker-installation).
 
 ## Debian 12 full setup
 
@@ -304,24 +305,57 @@ The optional `install-frp-tunnel.sh` and `install-frp-visitor.sh` installers cre
 systemd services, verify release checksums, and enable certificate validation.
 These optional installers provide a separate FRP setup with mutual TLS.
 
+## Debian 13 Docker installation
+
+Run as root on Debian 13 (Trixie) with systemd on amd64 or arm64.
+**Allow inbound TCP 2424** from your management network in the cloud security
+group and local firewall before running the installer. It switches SSH to
+2424 by default.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian13-docker-init.sh
+bash debian13-docker-init.sh
+```
+
+The script uses Docker's signed Trixie repository. See the
+[shared settings](#debian-docker-host-settings) for details on swap and SSH.
+
+By default, the Debian 13 installer looks up the time zone of the server's
+public IP using IPinfo over HTTPS, with ipapi.co as a fallback. It applies
+the result with `timedatectl`. If neither returns a valid time zone, the
+installer warns and keeps the current setting. A proxy or VPN can affect
+the detected location.
+
+To skip both lookups, specify an IANA time zone or use `keep` to leave the
+current time zone unchanged.
+
+```bash
+SERVER_TIMEZONE=Asia/Shanghai bash debian13-docker-init.sh
+# Or keep the current time zone
+SERVER_TIMEZONE=keep bash debian13-docker-init.sh
+```
+
 ## Debian 12 Docker installation
 
-Run these commands as root on a Debian 12 (Bookworm) amd64 or arm64 server
-running systemd. **Allow inbound TCP 2424** from your management network in
-the cloud security group and local firewall first. The installer switches
-SSH to port 2424 by default.
+Run as root on Debian 12 (Bookworm) with systemd on amd64 or arm64.
+**Allow inbound TCP 2424** from your management network in the cloud security
+group and local firewall first. The installer switches SSH to 2424 by default.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian12-docker-init.sh
 bash debian12-docker-init.sh
 ```
 
-`debian12-docker-init.sh` installs Docker Engine, the Docker CLI, containerd,
-Buildx, and Compose from Docker's signed Debian repository. It starts Docker
-and containerd, enables both at boot, and checks the daemon and both plugins.
-It also installs `tmux` and Vim, disables mouse mode by default in `vi` and
-`vim`, and adds `ll` as an alias for `ls $LS_OPTIONS -l` in new interactive
-Bash sessions. It creates `/serverdata` if needed and preserves existing data
+## Debian Docker host settings
+
+Both standalone installers use Docker's signed repository for the selected
+Debian release. They install Docker Engine, the Docker CLI, containerd, Buildx,
+and Compose, start Docker and containerd, enable both at boot, and check the
+daemon and both plugins.
+
+The scripts also install `tmux` and Vim, disable mouse mode by default in `vi`
+and `vim`, and add `ll` as an alias for `ls $LS_OPTIONS -l` in new interactive
+Bash sessions. They create `/serverdata` if needed and preserve existing data
 and permissions. Docker keeps its current storage location.
 
 The installer enables `/swapfile` immediately and at boot through `/etc/fstab`.
@@ -339,12 +373,12 @@ Keep your current SSH session open until you have logged in from a second termin
 ssh -p 2424 root@YOUR_SERVER
 ```
 
-The installer backs up modified SSH files under
-`/root/.config/debian12-init/ssh-backup-*` and restores them if the local
-configuration or listener check fails. These checks cannot verify an external
-firewall. To defer the SSH change, run
-`CONFIGURE_SSH_PORT=0 bash debian12-docker-init.sh` and rerun without the
-variable once the port is open.
+Modified SSH files are backed up under `/root/.config/debian13-init/ssh-backup-*`
+or `/root/.config/debian12-init/ssh-backup-*` according to the Debian release.
+The installer restores them if the local configuration or listener check
+fails. These checks cannot verify an external firewall. To defer the SSH
+change, prefix the Bash command with `CONFIGURE_SSH_PORT=0` and rerun
+without the variable once the port is open.
 
 Rerunning the installer can upgrade Docker packages. It checks for conflicts
 with distribution packages such as `docker.io`, `containerd`, and `runc` before
