@@ -8,6 +8,79 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 SSH_PORT=2424
 CONFIGURE_SSH_PORT=${CONFIGURE_SSH_PORT:-1}
 
+configure_swap() (
+    local file=/swapfile fstab=/etc/fstab ram_kib bytes active_kib work
+    ram_kib=$(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo)
+    [[ $ram_kib =~ ^[1-9][0-9]*$ ]] || die 'Cannot determine total RAM.'
+    # Linux reserves the first page for the swap header.
+    bytes=$((ram_kib * 1024 + $(getconf PAGESIZE)))
+    active_kib=$(awk -v file="$file" '$1 == file {print $3}' /proc/swaps)
+    log "Setting usable swap on $file to $ram_kib KiB to match RAM"
+
+    [[ ! -L $file ]] || die "Refusing to follow a symlink at $file."
+    if [[ -e $file ]]; then
+        [[ -f $file && $(stat -c '%u:%h' "$file") == "$EUID:1" ]] ||
+            die "Expected a root-owned regular file without hard links at $file."
+        [[ -n $active_kib || $(blkid -p -s TYPE -o value "$file") == swap ]] ||
+            die "Refusing to replace a non-swap file at $file."
+        chmod 0600 "$file"
+    fi
+
+    # Stage on the same filesystem. Keep the previous swap until its replacement works.
+    work=$(mktemp -d "$file.init.XXXXXXXX")
+    trap 'rm -f -- "$work/new" "$work/fstab"; rmdir "$work"' EXIT
+    cp -p "$fstab" "$work/fstab"
+    awk -v file="$file" '
+        $1 == file {
+            if ($3 != "swap") exit 1
+            if (seen++) next
+            if ($4 ~ /(^|,)noauto(,|$)/) sub(/noauto/, "auto", $4)
+        }
+        { print }
+        END { if (!seen) print file, "none swap sw 0 0" }
+    ' "$fstab" > "$work/fstab" || die "Conflicting $file entry in $fstab."
+
+    if [[ ! -e $file || $(stat -c %s "$file") != "$bytes" ]]; then
+        local available used_kib
+        available=$(df -B1 --output=avail "$work" | tail -1)
+        (( available > bytes )) || die "Insufficient free space to allocate $bytes bytes for $file."
+        install -m 0600 /dev/null "$work/new"
+        fallocate -l "$bytes" "$work/new" ||
+            dd if=/dev/zero of="$work/new" bs=1M count="${bytes}B" status=none
+        mkswap "$work/new"
+        if [[ -n $active_kib ]]; then
+            used_kib=$(awk -v file="$file" '$1 == file {print $4}' /proc/swaps)
+            available=$(awk '$1 == "MemAvailable:" {print $2}' /proc/meminfo)
+            (( used_kib < available )) || die "Insufficient available RAM to resize the active $file."
+            swapoff "$file"
+        fi
+        if [[ -e $file ]] && ! mv -- "$file" "$work/old"; then
+            if [[ -n $active_kib ]]; then swapon "$file"; fi
+            die "Could not move the old $file."
+        fi
+        if ! mv -- "$work/new" "$file" || ! swapon "$file"; then
+            if [[ -e $work/old ]]; then
+                mv -- "$work/old" "$file"
+                if [[ -n $active_kib ]]; then swapon "$file"; fi
+            else
+                rm -f -- "$file"
+            fi
+            die "Could not activate the new $file."
+        fi
+        rm -f -- "$work/old"
+    elif [[ -z $active_kib ]]; then
+        swapon "$file"
+    fi
+    awk -v file="$file" -v size="$ram_kib" '
+        $1 == file && $3 == size { ok=1 } END { exit !ok }
+    ' /proc/swaps || die "Active swap on $file does not match RAM."
+    if ! cmp -s "$fstab" "$work/fstab"; then
+        mv -- "$work/fstab" "$fstab"
+    fi
+    systemctl daemon-reload
+    log "$file is active and configured at boot ($ram_kib KiB usable)"
+)
+
 # Keep the SSH functions in sync with debian12-llm-init.sh. Both installers
 # must still work when downloaded as a single file.
 rewrite_ssh_port() {
@@ -212,7 +285,9 @@ trap 'rm -rf -- "$WORK_DIR"' EXIT
 log 'Installing prerequisites and server utilities'
 apt-get -o Acquire::Retries=3 update
 apt-get install -y --no-remove --no-install-recommends \
-    ca-certificates curl tmux vim openssh-server iproute2 python3
+    ca-certificates curl tmux vim openssh-server iproute2 python3 util-linux
+
+configure_swap
 
 # Keep the contents and permissions of an existing data directory.
 [[ -d /serverdata ]] || mkdir -m 0755 /serverdata

@@ -324,6 +324,15 @@ It also installs `tmux` and Vim, disables mouse mode by default in `vi` and
 Bash sessions. It creates `/serverdata` if needed and preserves existing data
 and permissions. Docker keeps its current storage location.
 
+The installer enables `/swapfile` immediately and at boot through `/etc/fstab`.
+Its usable capacity matches `MemTotal` in `/proc/meminfo`. The file uses one
+additional memory page for the swap header and has mode `0600`. Run `free -b`
+and `swapon --show --bytes` to verify the sizes.
+
+Rerunning after a RAM change resizes the file. The replacement needs enough
+free disk space for a new file while the old one is still present. The installer
+leaves other swap devices and the system's `vm.swappiness` setting unchanged.
+
 Keep your current SSH session open until you have logged in from a second terminal.
 
 ```bash

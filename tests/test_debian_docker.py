@@ -1,4 +1,5 @@
-"""Exercise the Docker installer with a private apt directory and stub commands."""
+"""Exercise the Docker installer with isolated files and simulated services."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,18 +23,38 @@ class DebianDockerTests(unittest.TestCase):
         self.ssh_config.write_text('Port 22\nPasswordAuthentication no\n')
         self.bashrc = self.root / 'etc/bash.bashrc'
         self.bashrc.write_text('# existing settings\n')
+        (self.root / 'proc').mkdir()
+        self.meminfo = self.root / 'proc/meminfo'
+        self.meminfo.write_text('MemTotal: 8192 kB\nMemAvailable: 4096 kB\n')
+        self.swaps = self.root / 'proc/swaps'
+        self.swaps.write_text('/dev/zram0 partition 1024 0 100\n')
+        self.swapfile = self.root / 'swapfile'
+        self.fstab = self.root / 'etc/fstab'
+        self.fstab.write_text('/dev/root / ext4 defaults 0 1\n')
         self.script = SOURCE.read_text().replace('(( EUID == 0 ))', 'true')
         self.script = self.script.replace('/usr/sbin/sshd', 'fake_sshd')
-        for prefix in ('/etc/', '/run/', '/root/', '/serverdata'):
+        for prefix in ('/etc/', '/run/', '/root/', '/serverdata', '/swapfile', '/proc/'):
             self.script = self.script.replace(prefix, str(self.root) + prefix)
 
     def install(self, system='debian', version='12', arch='amd64', conflict='',
-                configure_ssh=None, fail_reload=False):
+                configure_ssh=None, fail_reload=False, fail_swap=False):
         (self.root / 'etc/os-release').write_text(f'ID={system}\nVERSION_ID={version}\n')
         stubs = r"""
 dpkg() { echo "$arch"; }
 dpkg-query() { [[ ${!#} == "$conflict" ]] && echo installed; }
 apt-get() { echo "apt-get $*"; }
+swapon() {
+    echo "swapon $1"
+    [[ $1 == "$PWD/swapfile" ]] || return 1
+    if [[ $fail_swap == 1 && ! -e swap.failed ]]; then touch swap.failed; return 1; fi
+    local kib=$(( ($(stat -c %s "$1") - $(getconf PAGESIZE)) / 1024 ))
+    echo "$1 file $kib 0 -2" >> proc/swaps
+}
+swapoff() {
+    echo "swapoff $1"
+    [[ $1 == "$PWD/swapfile" ]] || return 1
+    awk -v file="$1" '$1 != file' proc/swaps > proc/new && mv proc/new proc/swaps
+}
 curl() {
     echo "curl $*"
     echo '-----BEGIN PGP PUBLIC KEY BLOCK-----' > "${!#}"
@@ -56,8 +77,8 @@ ss() { echo 'LISTEN 0 128 0.0.0.0:2424 0.0.0.0:* users:(("sshd",pid=123,fd=3))';
 journalctl() { :; }
 docker() { echo "docker $*"; }
 """
-        env = {'PATH': '/usr/bin:/bin', 'arch': arch, 'conflict': conflict,
-               'fail_reload': str(int(fail_reload))}
+        env = {'PATH': '/usr/sbin:/usr/bin:/bin', 'arch': arch, 'conflict': conflict,
+               'fail_reload': str(int(fail_reload)), 'fail_swap': str(int(fail_swap))}
         if configure_ssh is not None:
             env['CONFIGURE_SSH_PORT'] = configure_ssh
         return subprocess.run(['bash', '-c', stubs + self.script], cwd=self.root,
@@ -72,6 +93,71 @@ docker() { echo "docker $*"; }
                 self.assertNotIn('apt-get ', result.stdout)
                 self.assertEqual(list(self.sources.iterdir()), [])
                 self.assertFalse((self.root / 'serverdata').exists())
+                self.assertFalse(self.swapfile.exists())
+
+    def test_swap_matches_ram_and_is_reused_after_restart(self):
+        original = self.fstab.read_text()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.swapfile.stat().st_size, 8192 * 1024 + os.sysconf('SC_PAGE_SIZE'))
+        self.assertEqual(self.swapfile.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.fstab.read_text(), original + f'{self.swapfile} none swap sw 0 0\n')
+        inode = self.swapfile.stat().st_ino
+        again = self.install()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn('swapon ', again.stdout)
+        self.assertNotIn('swapoff ', again.stdout)
+        self.swaps.write_text('')
+        self.fstab.write_text(original + f'{self.swapfile} none swap noauto,pri=1 0 0\n'
+                              f'{self.swapfile} none swap sw 0 0\n')
+        resumed = self.install()
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(self.swapfile.stat().st_ino, inode)
+        self.assertIn(f'{self.swapfile} file 8192 ', self.swaps.read_text())
+        self.assertEqual(self.fstab.read_text().count(str(self.swapfile)), 1)
+        self.assertNotIn('noauto', self.fstab.read_text())
+        self.assertIn('pri=1', self.fstab.read_text())
+
+    def test_swap_resize_recovers_previous_file_on_failure(self):
+        self.assertEqual(self.install().returncode, 0)
+        previous = self.swapfile.stat().st_ino
+        self.meminfo.write_text('MemTotal: 16384 kB\nMemAvailable: 8192 kB\n')
+        failed = self.install(fail_swap=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.swapfile.stat().st_ino, previous)
+        self.assertIn(f'{self.swapfile} file 8192 ', self.swaps.read_text())
+        updated = self.install()
+        self.assertEqual(updated.returncode, 0, updated.stderr)
+        self.assertIn(f'{self.swapfile} file 16384 ', self.swaps.read_text())
+        self.assertIn('/dev/zram0 partition 1024', self.swaps.read_text())
+        self.assertEqual(self.fstab.read_text().count(str(self.swapfile)), 1)
+
+    def test_non_swap_file_is_not_overwritten(self):
+        original = self.fstab.read_bytes()
+        self.swapfile.write_text('keep')
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.swapfile.read_text(), 'keep')
+        self.assertEqual(self.fstab.read_bytes(), original)
+
+    def test_symlink_is_rejected_before_accessing_its_target(self):
+        self.swapfile.symlink_to(self.fstab)
+        original = self.fstab.read_bytes()
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('symlink', result.stderr)
+        self.assertTrue(self.swapfile.is_symlink())
+        self.assertEqual(self.fstab.read_bytes(), original)
+
+    def test_resize_leaves_active_swap_alone_when_ram_is_too_low(self):
+        self.assertEqual(self.install().returncode, 0)
+        self.meminfo.write_text('MemTotal: 16384 kB\nMemAvailable: 512 kB\n')
+        self.swaps.write_text(f'{self.swapfile} file 8192 1024 -2\n')
+        previous = self.swapfile.stat().st_ino
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('swapoff ', result.stdout)
+        self.assertEqual(self.swapfile.stat().st_ino, previous)
+        self.assertEqual(self.swaps.read_text(), f'{self.swapfile} file 8192 1024 -2\n')
 
     def test_host_settings_and_idempotent_rerun(self):
         result = self.install()
