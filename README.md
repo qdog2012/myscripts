@@ -320,6 +320,12 @@ bash debian13-docker-init.sh
 The script uses Docker's signed Trixie repository. See the
 [shared settings](#debian-docker-host-settings) for details on swap and SSH.
 
+For tmux 3.5.x, the installer sets `escape-time` to 200 ms in `/etc/tmux.conf`
+unless a timeout is already configured. This gives terminal colour replies
+time to arrive in multiple packets over SSH. Pressing Escape alone can take
+up to 200 ms to register. To apply the setting to an existing tmux server
+without closing sessions, run `tmux set-option -s escape-time 200`.
+
 By default, the Debian 13 installer looks up the time zone of the server's
 public IP using IPinfo over HTTPS, with ipapi.co as a fallback. It applies
 the result with `timedatectl`. If neither returns a valid time zone, the

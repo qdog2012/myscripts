@@ -269,6 +269,24 @@ class Debian13DockerTests(DebianDockerTests, unittest.TestCase):
     version, suite = '13', 'trixie'
     other_version, other_suite = '12', 'bookworm'
 
+    def test_tmux_colour_reply_timeout_is_version_scoped_and_idempotent(self):
+        config = self.root / 'etc/tmux.conf'
+        config.write_text('# set -s escape-time 0\nset -g history-limit 5000\n')
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        content = config.read_text()
+        self.assertIn('set -g history-limit 5000', content)
+        self.assertEqual(content.count('%if #{m:3.5*,#{version}}\nset -s escape-time 200\n%endif'), 1)
+
+    def test_tmux_respects_existing_server_timeout(self):
+        config = self.root / 'etc/tmux.conf'
+        custom = 'set-option -sg escape-time 350\n'
+        config.write_text(custom)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(config.read_text(), custom)
+
     def test_default_timezone_and_fallback(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)

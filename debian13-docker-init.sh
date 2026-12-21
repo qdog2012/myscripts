@@ -9,6 +9,20 @@ SSH_PORT=2424
 CONFIGURE_SSH_PORT=${CONFIGURE_SSH_PORT:-1}
 SERVER_TIMEZONE=${SERVER_TIMEZONE:-auto}
 
+configure_tmux() {
+    local config=/etc/tmux.conf
+    [[ -e $config ]] || install -m 0644 /dev/null "$config"
+    if ! grep -Eq '^[[:space:]]*set(-option)?[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*escape-time[[:space:]]' "$config"; then
+        cat >> "$config" <<'TMUX_CONFIG'
+
+# Wait for split OSC colour replies over SSH with tmux 3.5's 10 ms default.
+%if #{m:3.5*,#{version}}
+set -s escape-time 200
+%endif
+TMUX_CONFIG
+    fi
+}
+
 configure_timezone() {
     local zone=$SERVER_TIMEZONE current provider candidate
     current=$(timedatectl show -p Timezone --value)
@@ -326,6 +340,7 @@ apt-get -o Acquire::Retries=3 update
 apt-get install -y --no-remove --no-install-recommends \
     ca-certificates curl tmux vim openssh-server iproute2 python3 util-linux tzdata
 
+configure_tmux
 configure_timezone
 configure_swap
 
