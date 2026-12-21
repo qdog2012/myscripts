@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'debian12-init.sh'
+SOURCE = Path(__file__).resolve().parents[1] / 'debian12-llm-init.sh'
 
 
 def bootstrap(port, clock=time):

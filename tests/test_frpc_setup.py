@@ -10,7 +10,7 @@ import tomllib
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'debian12-init.sh'
+SOURCE = Path(__file__).resolve().parents[1] / 'debian12-llm-init.sh'
 PREAMBLE = SOURCE.read_text().split('\n[[ $EUID -eq 0 ]]', 1)[0]
 
 

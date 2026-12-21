@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'debian12-init.sh'
+SOURCE = Path(__file__).resolve().parents[1] / 'debian12-llm-init.sh'
 
 
 class SSHSetupTests(unittest.TestCase):

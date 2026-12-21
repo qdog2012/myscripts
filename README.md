@@ -1,14 +1,18 @@
 # Debian 12 server setup
 
-`debian12-init.sh` installs 1Panel, Docker with Compose, OpenResty through the
+For Docker alone, use [the standalone installer](#debian-12-docker-installation).
+
+## Debian 12 full setup
+
+`debian12-llm-init.sh` installs 1Panel, Docker with Compose, OpenResty through the
 1Panel app store, Trojan with TLS, the FRP client, a small XFCE desktop, Google
 Chrome, and TigerVNC on a fresh Debian 12 amd64 server. It also installs Node.js `v24.21.0`, `tmux`, `htop`,
 and `vim`. It disables mouse mode by default in `vi` and `vim` and adds
 interactive Bash aliases for `ll`, `cp -i`, and `mv -i`. Run it as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian12-init.sh
-bash debian12-init.sh
+curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian12-llm-init.sh
+bash debian12-llm-init.sh
 ```
 
 Before changing the system, the script asks whether to install 1Panel and
@@ -26,7 +30,7 @@ to accept the default installation. Set `INSTALL_1PANEL=0` or
 or an explicit choice, the script defaults to installing 1Panel.
 
 ```bash
-INSTALL_1PANEL=0 bash debian12-init.sh
+INSTALL_1PANEL=0 bash debian12-llm-init.sh
 ```
 
 The server prefix sets the persistent hostname to `<prefix>-server`. For
@@ -299,6 +303,34 @@ existing OpenResty HTTPS listener, see [frp-tunnel.md](frp-tunnel.md).
 The optional `install-frp-tunnel.sh` and `install-frp-visitor.sh` installers create
 systemd services, verify release checksums, and enable certificate validation.
 These optional installers provide a separate FRP setup with mutual TLS.
+
+## Debian 12 Docker installation
+
+Run these commands as root on a Debian 12 (Bookworm) amd64 or arm64 server
+running systemd.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/qdog2012/myscripts/main/debian12-docker-init.sh
+bash debian12-docker-init.sh
+```
+
+`debian12-docker-init.sh` installs Docker Engine, the Docker CLI, containerd,
+Buildx, and Compose from Docker's signed Debian repository. It starts Docker
+and containerd, enables both at boot, and checks the daemon and both plugins.
+It leaves SSH settings and the rest of the full setup alone.
+
+Rerunning the installer can upgrade Docker packages. It checks for conflicts
+with distribution packages such as `docker.io`, `containerd`, and `runc` before
+making changes. If it finds a conflict, review existing workloads before
+switching to Docker CE.
+
+If Docker Hub times out, you can test image downloads and container execution
+with the Docker Official Image for `hello-world` on Amazon ECR Public.
+This command leaves the daemon's registry settings unchanged.
+
+```bash
+docker run --rm public.ecr.aws/docker/library/hello-world:latest
+```
 
 ## Ubuntu 24.04 Docker installation
 

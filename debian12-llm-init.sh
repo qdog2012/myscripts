@@ -361,7 +361,7 @@ prompt_trojan_domain() {
     if [[ -t 0 ]]; then
         input_fd=0
     elif ! { exec {input_fd}</dev/tty; } 2>/dev/null; then
-        die 'Trojan domain input requires a terminal. Download the script, then run bash debian12-init.sh interactively (or set INSTALL_TROJAN=0).'
+        die 'Trojan domain input requires a terminal. Download the script, then run bash debian12-llm-init.sh interactively (or set INSTALL_TROJAN=0).'
     fi
     printf '\nTrojan 使用自签证书，监听 TCP %s。请将域名解析到本机，并放行该端口。\n' "$TROJAN_PORT"
     while true; do
