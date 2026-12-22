@@ -50,6 +50,22 @@ class DebianDockerTests:
 dpkg() { echo "$arch"; }
 dpkg-query() { [[ ${!#} == "$conflict" ]] && echo installed; }
 apt-get() { echo "apt-get $*"; }
+git() {
+    echo "git $*"
+    [[ $1 == clone && $2 == --depth && $3 == 1 ]] || return 1
+    mkdir -p "$5/.git"
+    cat > "$5/acme.sh" <<'ACME'
+#!/bin/sh
+case "$1" in
+    --install)
+        echo "acme.sh $*"
+        [ "$PWD" = "$3-src" ] || exit 1
+        cp ./acme.sh "$3/acme.sh" && chmod +x "$3/acme.sh" ;;
+    --home) [ "$3" = --version ] && echo "acme.sh version checked" ;;
+    *) exit 1 ;;
+esac
+ACME
+}
 swapon() {
     echo "swapon $1"
     [[ $1 == "$PWD/swapfile" ]] || return 1
@@ -125,6 +141,43 @@ docker() { echo "docker $*"; }
                 self.assertEqual(list(self.sources.iterdir()), [])
                 self.assertFalse((self.root / 'serverdata').exists())
                 self.assertFalse(self.swapfile.exists())
+
+    def test_acme_shallow_install_and_rerun_preserve_account(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        home = self.root / 'serverdata/server_docker/acme'
+        self.assertIn('ca-certificates curl git openssl', result.stdout)
+        self.assertIn(f'git clone --depth 1 https://github.com/acmesh-official/acme.sh.git {home}-src',
+                      result.stdout)
+        self.assertIn(f'acme.sh --install --home {home} --nocron --noprofile', result.stdout)
+        self.assertIn('acme.sh version checked', result.stdout)
+        self.assertEqual(home.stat().st_mode & 0o777, 0o700)
+        (home / 'account.conf').write_text('keep')
+        old = (home / 'acme.sh').stat().st_ino
+        again = self.install()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn('git clone', again.stdout)
+        self.assertNotIn('acme.sh --install', again.stdout)
+        self.assertIn('acme.sh version checked', again.stdout)
+        self.assertEqual((home / 'acme.sh').stat().st_ino, old)
+        self.assertEqual((home / 'account.conf').read_text(), 'keep')
+
+    def test_acme_shared_parent_keeps_writer_access_and_protects_install(self):
+        parent = self.root / 'serverdata/server_docker'
+        parent.mkdir(parents=True)
+        parent.chmod(0o707)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(parent.stat().st_mode & 0o7777, 0o1707)
+
+    def test_acme_rejects_symlink_instead_of_changing_target(self):
+        parent = self.root / 'serverdata/server_docker'
+        parent.mkdir(parents=True)
+        (parent / 'acme').symlink_to(self.root / 'etc', target_is_directory=True)
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unsafe ACME directory', result.stderr)
+        self.assertFalse((self.root / 'etc/acme.sh').exists())
 
     def test_only_installed_alibaba_agents_are_disabled_in_order(self):
         absent = self.install()

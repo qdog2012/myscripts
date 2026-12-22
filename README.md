@@ -366,6 +366,22 @@ Bash sessions. They create `/serverdata`, `/serverdata/mysql`, and
 their contents, ownership, and permissions. Docker keeps its current storage
 location.
 
+Both installers install Git and OpenSSL and make a shallow clone of the
+[official acme.sh repository](https://github.com/acmesh-official/acme.sh)
+in `/serverdata/server_docker/acme-src`. They install the client in
+`/serverdata/server_docker/acme` with mode `0700`. If the parent directory is
+group- or world-writable, they add the sticky bit to prevent other users from
+renaming the root-owned ACME directories.
+
+The `--nocron --noprofile` options leave cron and shell profiles unchanged.
+Certificate issuance and renewal scheduling are separate steps. Subsequent
+runs reuse the installed client and preserve its account and certificates.
+To check the installed version, run this command as root.
+
+```bash
+/serverdata/server_docker/acme/acme.sh --home /serverdata/server_docker/acme --version
+```
+
 Both Docker installers stop and disable the Alibaba Cloud Assistant watchdog
 (`AssistDaemon.service`), Cloud Assistant (`aliyun.service`), and CloudMonitor
 (`cloudmonitor.service`) in that order when installed. This turns off remote

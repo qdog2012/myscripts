@@ -8,6 +8,42 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 SSH_PORT=2424
 CONFIGURE_SSH_PORT=${CONFIGURE_SSH_PORT:-1}
 
+install_acme() (
+    local base=/serverdata/server_docker repo=https://github.com/acmesh-official/acme.sh.git
+    local home="$base/acme" src="$base/acme-src" dir mode changes
+    umask 077
+    [[ -d $base ]] || mkdir -m 0755 -- "$base"
+    [[ ! -L $base && -O $base ]] || die "Expected a root-owned directory at $base."
+
+    # Other writers must not be able to rename the root-owned ACME directories.
+    mode=$(stat -c %a "$base")
+    if (( 8#$mode & 0022 )) && [[ ! -k $base ]]; then
+        log "Setting the sticky bit on shared directory $base"
+        chmod +t -- "$base"
+    fi
+    for dir in "$home" "$src"; do
+        [[ ! -L $dir && ( ! -e $dir || ( -d $dir && -O $dir ) ) ]] ||
+            die "Unsafe ACME directory: $dir"
+    done
+    install -d -m 0700 "$home"
+    if [[ -x $home/acme.sh ]]; then
+        log "Using existing acme.sh in $home"
+    else
+        log "Installing acme.sh in $home without cron or shell profile changes"
+        if [[ -d $src/.git ]]; then
+            [[ $(git -C "$src" remote get-url origin) == "$repo" ]] ||
+                die "Unexpected acme.sh source repository in $src."
+            changes=$(git -C "$src" status --porcelain)
+            [[ -z $changes ]] || die "Local changes in $src. Review them before installing acme.sh."
+        else
+            GIT_TERMINAL_PROMPT=0 git clone --depth 1 "$repo" "$src"
+        fi
+        cd "$src"
+        sh ./acme.sh --install --home "$home" --nocron --noprofile
+    fi
+    "$home/acme.sh" --home "$home" --version
+)
+
 disable_cloud_agents() {
     log 'Disabling Alibaba Cloud Assistant, its watchdog, and cloud monitoring when installed'
     CLOUD_AGENT_WARNINGS=()
@@ -306,7 +342,7 @@ trap 'rm -rf -- "$WORK_DIR"' EXIT
 log 'Installing prerequisites and server utilities'
 apt-get -o Acquire::Retries=3 update
 apt-get install -y --no-remove --no-install-recommends \
-    ca-certificates curl tmux vim openssh-server iproute2 python3 util-linux
+    ca-certificates curl git openssl tmux vim openssh-server iproute2 python3 util-linux
 
 configure_swap
 
@@ -379,6 +415,8 @@ done
 docker info >/dev/null || die 'Docker daemon is unavailable.'
 docker compose version >/dev/null || die 'Docker Compose plugin is unavailable.'
 docker buildx version >/dev/null || die 'Docker Buildx plugin is unavailable.'
+
+install_acme
 
 log 'Docker installation complete'
 docker --version
