@@ -396,7 +396,10 @@ and `swapon --show --bytes` to verify the sizes.
 
 Rerunning after a RAM change resizes the file. The replacement needs enough
 free disk space for a new file while the old one is still present. The installer
-leaves other swap devices and the system's `vm.swappiness` setting unchanged.
+leaves other swap devices unchanged. It sets the system-wide `vm.swappiness`
+to `10` immediately and at boot using
+`/etc/sysctl.d/99-zz-docker-host-swappiness.conf`. Run `sysctl vm.swappiness`
+to check the current value.
 
 Keep your current SSH session open until you have logged in from a second terminal.
 

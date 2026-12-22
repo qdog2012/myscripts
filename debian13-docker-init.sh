@@ -119,6 +119,16 @@ disable_cloud_agents() {
     done
 }
 
+configure_swappiness() {
+    # Load after cloud image defaults such as 99-apsara-sysctl.conf.
+    local config=/etc/sysctl.d/99-zz-docker-host-swappiness.conf
+    printf 'vm.swappiness = 10\n' > "$WORK_DIR/swappiness.conf"
+    install -D -C -m 0644 "$WORK_DIR/swappiness.conf" "$config"
+    sysctl -q -p "$config"
+    [[ $(sysctl -n vm.swappiness) == 10 ]] || die 'Failed to set vm.swappiness to 10.'
+    log 'Set vm.swappiness to 10 immediately and at boot'
+}
+
 configure_swap() (
     local file=/swapfile fstab=/etc/fstab ram_kib bytes active_kib work
     ram_kib=$(awk '$1 == "MemTotal:" {print $2}' /proc/meminfo)
@@ -395,11 +405,12 @@ trap 'rm -rf -- "$WORK_DIR"' EXIT
 log 'Installing prerequisites and server utilities'
 apt-get -o Acquire::Retries=3 update
 apt-get install -y --no-remove --no-install-recommends \
-    ca-certificates curl git openssl tmux vim openssh-server iproute2 python3 util-linux tzdata
+    ca-certificates curl git openssl tmux vim openssh-server iproute2 python3 util-linux procps tzdata
 
 configure_tmux
 configure_timezone
 configure_swap
+configure_swappiness
 
 # Preserve existing data, ownership, and permissions on reruns.
 for dir in /serverdata /serverdata/mysql /serverdata/wwwroot; do

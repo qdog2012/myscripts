@@ -78,6 +78,15 @@ swapoff() {
     [[ $1 == "$PWD/swapfile" ]] || return 1
     awk -v file="$1" '$1 != file' proc/swaps > proc/new && mv proc/new proc/swaps
 }
+sysctl() {
+    case "$1" in
+        -q)
+            [[ $2 == -p && $3 == "$PWD/etc/sysctl.d/99-zz-docker-host-swappiness.conf" ]] || return 1
+            awk '$1 == "vm.swappiness" { print $3 }' "$3" > proc/swappiness ;;
+        -n) [[ $2 == vm.swappiness ]] && cat proc/swappiness ;;
+        *) return 1 ;;
+    esac
+}
 curl() {
     case "${!#}" in
         https://ipinfo.io/timezone) echo primary >> providers; echo "$primary_zone"; return ;;
@@ -202,6 +211,21 @@ docker() { echo "docker $*"; }
                 self.assertIn('Docker installation complete', result.stdout)
                 self.assertIn('systemctl disable --now cloudmonitor.service', result.stderr)
                 self.assertIn(f'Cloud agents requiring manual disable: {unit}', result.stdout)
+
+    def test_swappiness_overrides_cloud_default_and_survives_reruns(self):
+        directory = self.root / 'etc/sysctl.d'
+        directory.mkdir()
+        cloud = directory / '99-apsara-sysctl.conf'
+        cloud.write_text('vm.swappiness = 0\n')
+        config = directory / '99-zz-docker-host-swappiness.conf'
+        for _ in range(2):
+            (self.root / 'proc/swappiness').write_text('0\n')
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.root / 'proc/swappiness').read_text(), '10\n')
+            self.assertEqual(cloud.read_text(), 'vm.swappiness = 0\n')
+            self.assertEqual(sorted(directory.glob('*.conf')), [cloud, config])
+            self.assertEqual(config.read_text(), 'vm.swappiness = 10\n')
 
     def test_swap_matches_ram_and_is_reused_after_restart(self):
         original = self.fstab.read_text()
